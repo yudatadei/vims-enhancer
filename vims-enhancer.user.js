@@ -2,7 +2,7 @@
 // @name         VIMS Enhancer
 // @namespace    tadey
 // @icon         https://vims.moh.go.tz/public/v1770157188524/favicon.ico
-// @version      1.0.4
+// @version      1.0.5
 // @description  Lets you choose which vaccine/supply rows and columns are shown in VIMS tables, adds zebra stripes, and provides a movable tabbed settings panel.
 // @license      MIT
 // @author       tadey
@@ -213,7 +213,10 @@
     const visibleRows = parsed.visibleRows;
     if (visibleRows && typeof visibleRows === "object") {
       Object.keys(visibleRows).forEach((key) => {
-        if (typeof visibleRows[key] === "boolean" && key in result.visibleRows) {
+        if (
+          typeof visibleRows[key] === "boolean" &&
+          key in result.visibleRows
+        ) {
           result.visibleRows[key] = visibleRows[key];
         }
       });
@@ -295,13 +298,8 @@
       c.style.color = "";
     });
   }
-  function maxRowspan(row) {
-    let m = 1;
-    Array.from(row.cells).forEach((c) => {
-      const rs = parseInt(c.getAttribute("rowspan") || "1", 10);
-      if (rs > m) m = rs;
-    });
-    return m;
+  function hasRowspan(row) {
+    return Array.from(row.cells).some((c) => c.hasAttribute("rowspan"));
   }
 
   function getGroups(table) {
@@ -330,20 +328,21 @@
         continue;
       }
 
-      // DataElement start (coverage tables): a TD row carrying rowspan.
+      // DataElement start: a row carrying a rowspan attribute on any cell
+      // (coverage tables use >1, single-batch stock rows use "" or "1").
       // Absorb following continuation dose rows (they hold inputs but no
       // new rowspan). Stop at anything else so totals/summaries and the
-      // next group stay independent. This deliberately ignores the numeric
-      // rowspan value: templates render placeholder <tr></tr> rows and at
-      // least one template uses rowspan=len*2+2, so arithmetic on the
-      // attribute over-consumes rows and merges unrelated groups.
-      if (maxRowspan(row) > 1) {
+      // next group stay independent. Ignore the numeric value: templates
+      // render placeholder <tr></tr> rows and at least one template uses
+      // rowspan=len*2+2, so arithmetic over-consumes rows and merges
+      // unrelated groups.
+      if (hasRowspan(row)) {
         const g = [row];
         let j = i + 1;
         while (j < filtRows.length) {
           const nxt = filtRows[j];
           if (isSingleColHeader(nxt) || isSectionHeader(nxt)) break;
-          if (maxRowspan(nxt) > 1) break;
+          if (hasRowspan(nxt)) break;
           if (!rowHasInputs(nxt)) break;
           g.push(nxt);
           j += 1;
@@ -409,21 +408,18 @@
   // swallowed by shorter product names (MR, bOPV).
   const ROW_TARGETS = CATALOG.map((row) => ({
     key: rowKey(row),
-    names: [row.name]
-      .concat(row.aliases || [])
-      .map((name) => ({
-        normalized: normText(name),
-        compact: compactText(name),
-      })),
+    names: [row.name].concat(row.aliases || []).map((name) => ({
+      normalized: normText(name),
+      compact: compactText(name),
+    })),
   }));
 
   function rowNameMatches(name, label, compactLabel) {
     if (name.normalized.length <= 3) {
       try {
-        return new RegExp(
-          `\\b${escapeRegExp(name.normalized)}\\b`,
-          "i",
-        ).test(label);
+        return new RegExp(`\\b${escapeRegExp(name.normalized)}\\b`, "i").test(
+          label,
+        );
       } catch {
         return false;
       }
@@ -1171,9 +1167,7 @@
         button.style.borderColor = active
           ? "var(--vims-accent)"
           : "var(--vims-divider)";
-        button.style.color = active
-          ? "var(--vims-text)"
-          : "var(--vims-label)";
+        button.style.color = active ? "var(--vims-text)" : "var(--vims-label)";
       });
       tabPanels.forEach((panelEl, id) => {
         panelEl.hidden = id !== tabId;
@@ -1339,9 +1333,7 @@
     rowLists.push(
       addRowList(
         vaccinesPanel,
-        sortCatalogRows(
-          CATALOG.filter((row) => rowTab(row) === "vaccines"),
-        ),
+        sortCatalogRows(CATALOG.filter((row) => rowTab(row) === "vaccines")),
         "Checked items are shown; unchecked items stay hidden.",
       ),
     );
@@ -1350,9 +1342,7 @@
     rowLists.push(
       addRowList(
         suppliesPanel,
-        sortCatalogRows(
-          CATALOG.filter((row) => rowTab(row) === "supplies"),
-        ),
+        sortCatalogRows(CATALOG.filter((row) => rowTab(row) === "supplies")),
         "Checked items are shown; unchecked items stay hidden.",
       ),
     );
