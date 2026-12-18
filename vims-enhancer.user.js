@@ -2,7 +2,7 @@
 // @name         VIMS Enhancer
 // @namespace    tadey
 // @icon         https://vims.moh.go.tz/public/v1770157188524/favicon.ico
-// @version      1.0.5
+// @version      1.0.6
 // @description  Lets you choose which vaccine/supply rows and columns are shown in VIMS tables, adds zebra stripes, and provides a movable tabbed settings panel.
 // @license      MIT
 // @author       tadey
@@ -51,6 +51,9 @@
  *   to the live table.
  * - Makes the fixed action bar at the bottom transparent by default; the
  *   settings panel can restore the site's default bar.
+ * - Auto-fills linked diluent and dropper quantities from the antigen
+ *   quantities entered, using the reference calculator's doses per vial;
+ *   suggestions stay editable.
  * - Re-applies itself after Angular re-renders, window resizes and font load.
  *
  * This script makes no network requests, collects no data and has no
@@ -446,6 +449,118 @@
   function isRowHidden(label) {
     const target = findRowTarget(label);
     return !!target && !isRowVisible(target.key);
+  }
+
+  // Linked quantities use the reference consumption calculator's doses per
+  // vial. The target inputs stay normal editable fields.
+  const LINKED_QUANTITY_RULES = [
+    { parent: "BCG", target: "Diluents for BCG", doses: 20 },
+    { parent: "bOPV", target: "Droppers for bOPV", doses: 20 },
+    { parent: "Rotavac", target: "Droppers for Rota", doses: 5 },
+    { parent: "MR", target: "Diluents for MR", doses: 10 },
+  ].map((rule) => ({
+    ...rule,
+    parent: normText(rule.parent),
+    target: normText(rule.target),
+  }));
+
+  function parseQuantity(raw) {
+    if (!raw) return 0;
+    return String(raw)
+      .replace(/\s+/g, "+")
+      .replace(/[^\d.+]/g, "")
+      .split("+")
+      .reduce((sum, part) => sum + (parseFloat(part) || 0), 0);
+  }
+
+  function issueProductName(row) {
+    const cell = row && row.cells && row.cells[0];
+    return normText(cell ? cell.textContent : "");
+  }
+
+  function findIssueProductRow(table, name) {
+    const rows = Array.from(
+      table.querySelectorAll("tbody > tr[ng-repeat-start]"),
+    );
+    return rows.find((row) => issueProductName(row) === name) || null;
+  }
+
+  function productStartRow(input) {
+    let row = input.closest("tr");
+    while (row && !row.hasAttribute("ng-repeat-start")) {
+      row = row.previousElementSibling;
+    }
+    return row;
+  }
+
+  function productQuantityInputs(startRow) {
+    const rows = [startRow];
+    let row = startRow.nextElementSibling;
+    while (row && !row.hasAttribute("ng-repeat-start")) {
+      if (row.tagName === "TR") rows.push(row);
+      row = row.nextElementSibling;
+    }
+    const inputs = [];
+    rows.forEach((rowEl) => {
+      rowEl.querySelectorAll("input[ng-model]").forEach((input) => {
+        if (/quantity$/.test(input.getAttribute("ng-model") || "")) {
+          inputs.push(input);
+        }
+      });
+    });
+    return inputs;
+  }
+
+  function isEditableQuantityInput(input) {
+    if (!input || input.disabled || input.readOnly) return false;
+    try {
+      return input.getClientRects().length > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  function findEditableQuantityInput(startRow) {
+    return (
+      productQuantityInputs(startRow).find(isEditableQuantityInput) || null
+    );
+  }
+
+  function setQuantityInputValue(input, value) {
+    if (input.value === value) return;
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    ).set;
+    setter.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  function handleLinkedQuantityInput(event) {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement)) return;
+    const model = input.getAttribute("ng-model") || "";
+    if (!/quantity$/.test(model)) return;
+    const table = document.getElementById("issueTable");
+    if (!table || !table.contains(input)) return;
+    const startRow = productStartRow(input);
+    if (!startRow) return;
+    const rule = LINKED_QUANTITY_RULES.find(
+      (item) => item.parent === issueProductName(startRow),
+    );
+    if (!rule) return;
+    const totalInput = startRow.querySelector(
+      'input[ng-model="product.quantity"]',
+    );
+    const consumed = parseQuantity(totalInput ? totalInput.value : "");
+    const opened =
+      consumed > 0 ? Math.ceil(consumed / rule.doses) * rule.doses : 0;
+    const linked = opened / rule.doses;
+    const targetRow = findIssueProductRow(table, rule.target);
+    if (!targetRow) return;
+    const targetInput = findEditableQuantityInput(targetRow);
+    if (!targetInput) return;
+    setQuantityInputValue(targetInput, linked > 0 ? String(linked) : "");
   }
 
   function thMatchesHidden(th) {
@@ -1795,6 +1910,7 @@
 
   applyFilters();
   mountSettingsPanel();
+  document.addEventListener("input", handleLinkedQuantityInput);
 
   let resizeTimer = null;
   window.addEventListener("resize", () => {
